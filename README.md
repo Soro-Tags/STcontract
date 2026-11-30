@@ -302,7 +302,7 @@ Initialises the contract. Called once by the deployer, immediately after deploym
 | Function | Caller | Description |
 |---|---|---|
 | `mark_completed(admin, student, course_id, evidence_hash)` | Admin | Called after backend verifies all lessons done. A non-empty `evidence_hash` replaces the student co-signature. |
-| `issue_certificate(admin, student, course_id, cert_id, course_title, enrollment_reference, expires_at_ledger, instructor_signature)` | Admin | Issues on-chain certificate. Requires completion. `enrollment_reference` is a free-form backend ID (e.g. UUID). |
+| `issue_certificate(admin, student, course_id, cert_id, course_title, enrollment_reference, expires_at_ledger, instructor_signature)` | Admin | Issues on-chain certificate. Requires completion. `enrollment_reference` is a free-form backend ID (e.g. UUID). `cert_id` must be unique: reusing an existing ID panics, the original certificate is preserved, and no duplicate index entry is written. |
 | `revoke_certificate(admin, certificate_id, reason)` | Admin | Flags certificate as revoked |
 | `bulk_revoke_course_certificates(admin, course_id)` | Admin | Flags every certificate of a course as revoked in one transaction. Index entries whose Certificate record has expired from storage are skipped so live certificates are never silently passed over. |
 | `bulk_revoke_certificates_paged(admin, course_id, cursor, limit)` | Admin | Paginated bulk revocation — processes a bounded slice of the certificate index per call. Returns `BulkRevokePage { revoked_count, processed, next_cursor }`. Repeat with the returned `next_cursor` until it is `None`. Safe to retry a page: `apply_revocation` is idempotent so already-revoked certificates are not double-counted. |
@@ -327,6 +327,37 @@ Initialises the contract. Called once by the deployer, immediately after deploym
 | `verify_certificate(certificate_id)` | `bool` — true if exists and not revoked |
 | `get_revocation_challenge(caller, certificate_id)` | Revocation challenge status and deadline (see below) |
 | `get_platform_fee(admin)` | `u32` — current default fee % (admin only) |
+| `get_approved_token(token)` | `bool` — true if `token` is in the approved-token set; no auth required |
+
+`get_approved_token(token)` is a read-only query: it takes no caller argument,
+performs no `require_auth()`, and never mutates storage. It returns `true` for
+tokens added with `add_approved_token`, `false` for tokens removed with
+`remove_approved_token`, and `false` for tokens that were never configured.
+
+```bash
+stellar contract invoke \
+  --id <CONTRACT_ID> \
+  --network testnet \
+  -- get_approved_token \
+  --token <TOKEN_SAC_ADDRESS>
+```
+
+### Approved-token requirements
+
+`add_approved_token` only accepts standard Stellar Asset Contract (SAC) tokens
+with exactly 7 decimals. Tokens that do not meet those assumptions are rejected
+and the approved-token set is left unchanged — a rejected call never adds,
+removes, or rewrites an entry. Check a token with `get_approved_token` before
+relying on it in a course.
+
+### Default fee and existing courses
+
+`update_default_fee` changes the fee used for **newly registered** courses only.
+Each course stores its own `platform_fee_percent` at registration time, and that
+value is never rewritten when the default changes. Courses registered before a
+default-fee update keep the fee they were registered with; courses registered
+afterwards pick up the new default (unless they set a per-course override).
+=======
 
 `get_revocation_challenge(caller, certificate_id)` returns read-only data about
 a pending certificate revocation challenge:
@@ -537,6 +568,14 @@ cargo test
 cargo test -p sorobanlard          # contract package only
 cargo test -- --nocapture          # with output
 cargo test test_full_lifecycle     # single test
+
+# Contract package only (recommended for validation)
+cargo test -p sorobanlard
+
+# Focused regression tests
+cargo test -p sorobanlard test_default_fee
+cargo test -p sorobanlard test_get_approved_token
+cargo test -p sorobanlard test_issue_certificate_rejects_duplicate_id
 ```
 
 The full contract suite, including the fee-split rounding, approved-token
@@ -712,6 +751,9 @@ stellar contract invoke \
 - **Admin is a single address**: For production, consider using a multi-sig wallet as the admin address to avoid a single point of failure. Privileged operations need both `admin` and `secondary_admin`, so each role should be a separate multisig. See [docs/admin-key-management.md](docs/admin-key-management.md) for the pattern and init-time rules.
 - **Pre-launch and upgrades**: Review [MAINNET_CHECKLIST.md](MAINNET_CHECKLIST.md) before deploying to mainnet, and rehearse every upgrade with [docs/upgrade-runbook.md](docs/upgrade-runbook.md).
 - **Fee validation**: Platform fee percentage is validated to be ≤ 100 at both `init` and `register_course` time.
+- **Default-fee changes are not retroactive**: `update_default_fee` affects only courses registered afterwards; each course keeps the `platform_fee_percent` it was registered with.
+- **Approved tokens**: Only standard SAC tokens with 7 decimals are accepted by `add_approved_token`; unsupported tokens are rejected without changing the approved-token set. Use the read-only `get_approved_token` query to inspect configuration.
+- **Certificate ID uniqueness**: `issue_certificate` rejects a `cert_id` that already exists, preserving the original certificate and avoiding duplicate index entries.
 
 ---
 

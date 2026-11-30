@@ -49,7 +49,7 @@ by users, courses, enrollments, or certificates must be persistent.
 | `DataKey::Treasury` | Instance | Singleton payout address. |
 | `DataKey::DefaultFee` | Instance | Singleton global fee config. |
 | `DataKey::PendingTreasury` | Instance | Singleton pending treasury update. |
-| `DataKey::ApprovedToken(Address)` | Instance | Small, bounded whitelist flag read on enrollment; one flag per approved token. |
+| `DataKey::ApprovedToken(Address)` | Instance | Small, bounded whitelist flag read on enrollment and by the read-only `get_approved_token` query; one flag per approved token. |
 | `DataKey::PendingAdmin` | Instance | Singleton pending admin transfer. |
 | `DataKey::PendingSecondaryAdmin` | Instance | Singleton pending admin transfer. |
 | `DataKey::PlatformPaused` | Instance | Singleton global pause flag. |
